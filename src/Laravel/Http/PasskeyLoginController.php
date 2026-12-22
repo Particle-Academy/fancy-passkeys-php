@@ -43,7 +43,6 @@ final class PasskeyLoginController
         /*
          * The email goes to the server whether or not anybody has it, so that
          * an unknown address is answered, and later refused, like a known one.
-         * The same queries run for every address.
          */
         $userHandle = $email === null ? null : $this->handleForEmail($email);
 

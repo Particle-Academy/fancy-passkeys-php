@@ -13,16 +13,28 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Security
 
-Update if you use this package. Most Laravel apps have nothing to change.
+Update if you use this package. If you sign people in by email, read the first
+entry: some older security keys need a setting.
 
-- **BREAKING: sign-in by email no longer reveals whether an email has an account
-  or passkeys.** `login/options` now offers passkeys of the same shape for every
-  email, and a sign-in started for one email can only be finished by that
-  account. **What to do:** nothing in Laravel, unless your UI read an empty
-  `allowCredentials` as "no account", or let people sign in to another account
-  after typing an unknown email; use the flow without an email for that. Without
-  Laravel, pass `decoyKey` and the typed name; see "User enumeration" in the
-  README. Nothing changes when no email is sent.
+- **BREAKING: `login/options` no longer lists passkeys for a typed email.** Every
+  email now gets the same answer, with an empty `allowCredentials`, and the
+  browser offers the passkeys it has. A sign-in started for one email can only be
+  finished by that account; for an email without an account it cannot be finished.
+  - **Who is affected:** people whose passkey the browser cannot find without a
+    list. Registration asks for a findable passkey (`resident_key` is
+    `preferred`), so phones, computers and current security keys normally make
+    one. A security key that cannot store passkeys does not, nor does any passkey
+    made with `resident_key` set to `discouraged` or brought over from a system
+    that did not ask. We do not store which kind a passkey is. Its owner can tell:
+    it is fine if they can sign in without typing an email.
+  - **What to do:** nothing if all your users' passkeys can be found. Otherwise set
+    `PASSKEYS_LIST_CREDENTIALS_FOR_USERNAME=true`, which keeps the list. That
+    setting tells anybody who types an email whether it has passkeys.
+  - If your UI read an empty `allowCredentials` as "no account", or let people
+    sign in to another account after typing an email, use the flow without an
+    email for that. If you call `startAuthentication` yourself for a typed email,
+    wrap it in `within()` with the name; see "User enumeration" in the README.
+    Nothing changes when no email is sent.
 - **BREAKING: a ceremony inside a cross-origin iframe is refused** with
   `origin_not_allowed`. **What to do:** nothing, unless your sign-in page is
   embedded on another origin (another subdomain counts). Then list the embedding
@@ -46,11 +58,20 @@ Update if you use this package. Most Laravel apps have nothing to change.
 - `PasskeyServer::within()` and `CeremonyContext`: tell the server which account is
   signed in, which name was typed, and which session the request belongs to. No
   existing method signature changed.
+- `passkeys.list_credentials_for_username`
+  (`PASSKEYS_LIST_CREDENTIALS_FOR_USERNAME`) and
+  `PasskeyServer`'s `$listCredentialsForUsername`, off by default.
 - `passkeys.rp.top_origins` (`PASSKEYS_TOP_ORIGINS`) and `RelyingParty::$topOrigins`.
 - **Optional binding of a ceremony to the browser session**:
   `passkeys.bind_to_session` (`PASSKEYS_BIND_TO_SESSION`), off by default. A
   `ChallengeStore` of your own must keep the new optional
   `ChallengeRecord::$session` when you turn it on.
+
+### Changed
+
+- **Docs:** the README now says that a request whose outer fields are missing or of
+  the wrong type gets Laravel's usual 422, not this package's error body. The
+  behaviour is unchanged; nothing to do.
 
 ## [0.4.0] - 2026-11-19
 

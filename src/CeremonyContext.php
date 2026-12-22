@@ -17,8 +17,9 @@ final readonly class CeremonyContext
      *                                   another account started is then refused.
      * @param  string|null  $username  Starting a sign-in: the email or username an
      *                                 anonymous caller typed, whether or not you know
-     *                                 it. Every name then gets the same kind of
-     *                                 answer, and only that account can finish.
+     *                                 it. Every name then gets the same answer,
+     *                                 and only that account can finish. The text
+     *                                 itself is not used or stored.
      * @param  string|null  $session  Opt-in, for all four calls: text that identifies
      *                                the caller's browser session. A ceremony then
      *                                finishes only in the session it started in. Only

@@ -60,8 +60,8 @@ server-side package it is found with `search-backend-packages` (stack `php`);
   `startAuthentication()`, `finishAuthentication`. Wrap the calls in
   `$server->within(new CeremonyContext(...), fn () => ...)`: `userHandle` (the
   account signed in now) when finishing a registration, always; `username` (what
-  was typed, known or not) when starting a sign-in by name, which also needs
-  `decoyKey` on the server. The Laravel controllers do this.
+  was typed, known or not) when starting a sign-in by name. The Laravel controllers
+  do this.
 - **Stores:** implement `ChallengeStore` (`put`, `pull`) and `CredentialStore`;
   or use `Support\InMemoryChallengeStore` / `Support\InMemoryCredentialStore`
   (one process) and `Laravel\CacheChallengeStore` /
@@ -87,8 +87,12 @@ server-side package it is found with `search-backend-packages` (stack `php`);
   expired record as absent. That is the anti-replay mechanism.
 - **The storage, session and octane cache drivers are refused** for challenges.
   Set `PASSKEYS_CACHE_STORE` to redis, database, memcached, dynamodb or file.
-- **A non-empty `allowCredentials` does not mean the account exists.** Every email
-  gets one.
+- **`allowCredentials` is empty for every typed email**, so it says nothing about
+  the account. Older security keys that cannot store passkeys then cannot sign in
+  by email. `PASSKEYS_LIST_CREDENTIALS_FOR_USERNAME=true` brings the list back, and
+  shows anybody which emails have passkeys.
+- **Malformed outer fields get Laravel's 422** (`message`, `errors`), not this
+  package's `{ "error": ... }` body.
 - **Your page runs in a cross-origin iframe?** Set `PASSKEYS_TOP_ORIGINS`, or every
   ceremony is `origin_not_allowed`.
 - **Your own routes or controllers?** Finish a registration inside `within()` with

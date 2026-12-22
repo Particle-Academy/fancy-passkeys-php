@@ -2,14 +2,11 @@
 
 declare(strict_types=1);
 
-use FancyPasskeys\CeremonyContext;
-use FancyPasskeys\Contracts\CredentialStore;
 use FancyPasskeys\Laravel\EloquentCredentialStore;
 use FancyPasskeys\Laravel\Events\PasskeyRegistered;
 use FancyPasskeys\Laravel\Models\PasskeyCredential;
 use FancyPasskeys\Laravel\PasskeyManager;
 use FancyPasskeys\PasskeyServer;
-use FancyPasskeys\StoredCredential;
 use FancyPasskeys\Support\Base64Url;
 use FancyPasskeys\Tests\Laravel\TestUser;
 use FancyPasskeys\Tests\Support\SoftwareAuthenticator;
@@ -124,43 +121,75 @@ it('answers a failed sign-in the same for a known and an unknown credential', fu
 ]);
 
 describe('sign-in by email', function () {
-    $emails = ['ada@example.com', 'grace@example.com', 'nobody@example.com'];
+    // Every account kind a stranger might try to tell apart, by email: the length
+    // of each credential ID in bytes, and its transports.
+    $accounts = [
+        'none' => [],
+        'one-small' => [[16, ['internal']]],
+        'one-key' => [[64, ['usb']]],
+        'many' => [[20, ['hybrid', 'internal']], [32, []], [64, ['usb', 'nfc']], [128, ['ble']]],
+    ];
+    $emails = ['none@example.com', 'one-small@example.com', 'one-key@example.com', 'many@example.com', 'grace@example.com', 'nobody@example.com'];
 
-    it('offers passkeys of one shape for every email', function () use ($emails) {
-        foreach ($emails as $email) {
-            $offered = loginOptions($email)['publicKey']['allowCredentials'];
+    beforeEach(function () use ($accounts) {
+        $this->people = $this->devices = [];
 
-            expect($offered)->not->toBe([], $email);
+        foreach ($accounts as $name => $keys) {
+            $this->people[$name] = $user = hardeningUser($name);
+            $user->passkeyUserHandle();
+            $this->devices[$name] = [];
 
-            foreach ($offered as $entry) {
-                expect(array_keys($entry))->toBe(['type', 'id', 'transports'], $email);
-                expect($entry['type'])->toBe('public-key');
-                expect($entry['id'])->toMatch('/^[A-Za-z0-9_-]{20,}$/');
+            foreach ($keys as $index => [$bytes, $transports]) {
+                $device = hardeningDevice(substr(str_pad($index . $name, $bytes, 'x'), 0, $bytes), $user);
+                PasskeyCredential::where('credential_id', $device->credentialId())->firstOrFail()->update(['transports' => $transports]);
+                $this->devices[$name][] = $device;
             }
         }
     });
 
-    it('offers the same passkeys again for the same email', function () {
-        $grace = loginOptions('grace@example.com')['publicKey']['allowCredentials'];
-        $nobody = loginOptions('nobody@example.com')['publicKey']['allowCredentials'];
+    /** The whole answer as text, with only the two random values and the cookies taken out. */
+    $answerTo = function (array $body): string {
+        $answer = test()->postJson('/passkeys/login/options', $body);
+        ['state' => $state, 'publicKey' => ['challenge' => $challenge]] = $answer->json();
+        expect([$state, $challenge])->each->toMatch('/^[A-Za-z0-9_-]{43}$/');
 
-        expect(loginOptions(' GRACE@example.com ')['publicKey']['allowCredentials'])->toBe($grace);
-        expect(loginOptions('Nobody@Example.com')['publicKey']['allowCredentials'])->toBe($nobody);
-        expect($nobody)->not->toBe($grace);
+        $headers = $answer->headers->all();
+        unset($headers['set-cookie'], $headers['date']);
 
-        // Also once Grace has a handle, which an abandoned enrollment leaves behind.
-        $this->grace->passkeyUserHandle();
-        expect(loginOptions('grace@example.com')['publicKey']['allowCredentials'])->toBe($grace);
+        return $answer->status() . json_encode($headers) . str_replace([$state, $challenge], ['<state>', '<challenge>'], $answer->getContent());
+    };
 
-        // Another app's answers cannot be worked out from this one's.
-        config()->set('app.key', 'base64:' . base64_encode(random_bytes(32)));
-        $this->app->forgetInstance(PasskeyServer::class);
-        $server = $this->app->make(PasskeyServer::class);
-        $elsewhere = $server->within(new CeremonyContext(username: 'nobody@example.com'), fn () => $server->startAuthentication());
-        expect($elsewhere['publicKey']['allowCredentials'])->not->toBe([])->not->toBe($nobody);
+    it('answers every email with the same bytes, in every process', function () use ($emails, $answerTo) {
+        $expected = '{"state":"<state>","publicKey":{"challenge":"<challenge>","timeout":60000,"rpId":"localhost","allowCredentials":[],"userVerification":"preferred"}}';
+        $first = $answerTo([]);
+        expect($first)->toStartWith('200{')->toEndWith($expected);
+
+        foreach (['base64:' . base64_encode(random_bytes(32)), config('app.key')] as $key) {
+            config()->set('app.key', $key);
+            $this->app->forgetInstance(PasskeyManager::class);
+            $this->app->forgetInstance(PasskeyServer::class);
+
+            foreach ($emails as $email) {
+                expect($answerTo(['email' => $email]))->toBe($first, $email);
+            }
+        }
     });
 
-    it('refuses another person\'s valid passkey the same way for every email', function () use ($emails) {
+    it('runs the same query for every email, and none for passkeys', function () use ($emails) {
+        foreach ($emails as $email) {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            loginOptions($email);
+            $queries[] = array_column(DB::getQueryLog(), 'query');
+        }
+
+        expect($queries[0])->toHaveCount(1);
+        expect($queries[0][0])->not->toContain('passkey_credentials');
+        expect(array_unique($queries, SORT_REGULAR))->toHaveCount(1);
+    });
+
+    it('refuses another person\'s valid passkey the same way for every email', function (bool $listing) use ($emails) {
+        config()->set('passkeys.list_credentials_for_username', $listing);
         $mallory = hardeningUser('mallory');
         $device = hardeningDevice('mallory-device-credential', $mallory);
 
@@ -171,67 +200,44 @@ describe('sign-in by email', function () {
         }
 
         $this->assertGuest();
-    });
+    })->with(['nothing listed' => false, 'passkeys listed' => true]);
 
-    it('runs the same queries for every email', function () use ($emails) {
-        $queries = [];
+    it('signs the owner in with any of the account\'s passkeys, and still needs no email', function () {
+        foreach ($this->devices as $name => $devices) {
+            foreach ($devices as $device) {
+                foreach ([$name . '@example.com', null] as $index => $email) {
+                    $options = loginOptions($email);
 
-        foreach ($emails as $email) {
-            DB::flushQueryLog();
-            DB::enableQueryLog();
-            loginOptions($email);
-            $queries[] = array_column(DB::getQueryLog(), 'query');
-        }
-
-        expect($queries[0])->toHaveCount(2);
-        expect($queries[1])->toBe($queries[0]);
-        expect($queries[2])->toBe($queries[0]);
-    });
-
-    it('still signs the account\'s owner in, and still needs no email', function () {
-        foreach (['ada@example.com', null] as $email) {
-            $options = loginOptions($email);
-            expect(array_column($options['publicKey']['allowCredentials'], 'id'))
-                ->toBe($email === null ? [] : [$this->device->credentialId()]);
-
-            login($options['state'], $this->device->assert($options['publicKey']['challenge'], $this->ada->passkeyUserHandle()))
-                ->assertOk()
-                ->assertJsonPath('user.email', 'ada@example.com');
+                    login($options['state'], $device->assert($options['publicKey']['challenge'], $this->people[$name]->passkeyUserHandle(), count: 21 + $index))
+                        ->assertOk()
+                        ->assertJsonPath('user.email', $name . '@example.com');
+                }
+            }
         }
     });
 
-    it('answers an unknown email when the credential store refuses the made-up handle', function () {
-        $this->app->bind(CredentialStore::class, static fn (): CredentialStore => new class () implements CredentialStore {
-            public function findById(string $id): ?StoredCredential
-            {
-                return null;
+    it('lists the account\'s passkeys only when the app asks for that', function () use ($accounts) {
+        config()->set('passkeys.list_credentials_for_username', true);
+
+        foreach ($accounts as $name => $keys) {
+            $listed = [];
+
+            foreach ($keys as $index => [, $transports]) {
+                $listed[] = ['type' => 'public-key', 'id' => $this->devices[$name][$index]->credentialId()] + ($transports === [] ? [] : ['transports' => $transports]);
             }
 
-            public function findByUserHandle(string $userHandle): array
-            {
-                throw new RuntimeException('invalid input syntax for type uuid');
-            }
+            expect(loginOptions($name . '@example.com')['publicKey']['allowCredentials'])->toEqual($listed);
+        }
 
-            public function save(StoredCredential $credential): void
-            {
-            }
+        expect(loginOptions('nobody@example.com')['publicKey']['allowCredentials'])->toBe([]);
 
-            public function updateAfterAuthentication(string $id, int $signCount, string $lastUsedAt): void
-            {
-            }
+        // A key that needs the list does not report whose it is.
+        $options = loginOptions('one-key@example.com');
+        login($options['state'], $this->devices['one-key'][0]->assert($options['publicKey']['challenge'], null, count: 21))->assertOk();
+    });
 
-            public function flagCloned(string $id, string $clonedAt): void
-            {
-            }
-
-            public function delete(string $id): void
-            {
-            }
-        });
-
-        expect(loginOptions('nobody@example.com')['publicKey']['allowCredentials'])->not->toBe([]);
-        // For a real account a failing store stays the app's 500.
-        $this->postJson('/passkeys/login/options', ['email' => 'ada@example.com'])->assertStatus(500);
+    it('leaves the list off in the published config', function () {
+        expect((require __DIR__ . '/../../config/passkeys.php')['list_credentials_for_username'])->toBeFalse();
     });
 });
 
@@ -322,6 +328,22 @@ it('answers a malformed body with a 4xx, never a 500', function () {
         expect($this->postJson('/passkeys/login', ['state' => 'x', 'response' => $value])->status())->toBeLessThan(500);
         expect($this->postJson('/passkeys/login/options', ['email' => $value])->status())->toBeLessThan(500);
     }
+});
+
+it('answers Laravel\'s 422 when the outer body is malformed, and 400 from there on', function () {
+    foreach ([['state' => 'x', 'response' => null], ['state' => 'x', 'response' => 'text'], ['response' => ['id' => 'AAAA']], ['state' => 7, 'response' => ['id' => 'AAAA']]] as $body) {
+        foreach (['/passkeys/login', '/passkeys/register'] as $route) {
+            $answer = $this->actingAs($this->ada)->postJson($route, $body);
+            $answer->assertStatus(422);
+            expect(array_keys($answer->json()))->toBe(['message', 'errors']);
+        }
+    }
+
+    $this->postJson('/passkeys/login/options', ['email' => ['a']])->assertStatus(422);
+
+    $options = loginOptions();
+    expect(seen(login($options['state'], ['id' => 'AAAA'])))->toMatchArray([0 => 400])
+        ->and(login(loginOptions()['state'], ['id' => 'AAAA'])->json('error.code'))->toBe('invalid_response');
 });
 
 describe('a cross-origin frame', function () {

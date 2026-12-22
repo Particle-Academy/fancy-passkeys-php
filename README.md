@@ -133,6 +133,11 @@ Errors, from every endpoint:
 { "error": { "code": "challenge_expired", "message": "That sign-in request expired. Please try again." } }
 ```
 
+One exception: a request whose own fields are missing or of the wrong type
+(`state` not text, `response` not an object, `email` not text) never reaches the
+ceremony. It gets Laravel's usual **422** validation answer, `{ "message", "errors" }`.
+What is wrong inside `response` is a 400 `invalid_response`.
+
 All four are POST, all four are CSRF-protected (the package does **not** exempt
 itself), and all four answer `Cache-Control: no-store`.
 
@@ -468,16 +473,15 @@ One honest caveat:
 The discoverable flow, the default, takes no username, so there is nothing to
 enumerate. Prefer it. When `POST /passkeys/login/options` does get an email:
 
-- **Every email gets the same kind of answer.** An unknown email, and an account
-  without passkeys, get made-up entries in `allowCredentials` that stay the same
-  for that email. In Laravel they are derived from `APP_KEY`, so there is nothing
-  to set.
+- **Every email gets the same answer.** `allowCredentials` is empty and the browser
+  offers the passkeys it has. Apart from the random `state` and `challenge` (and
+  Laravel's own cookies), the response is identical for an unknown email and for
+  an account with no, one or many passkeys.
 - **Only that account can finish.** A sign-in started for one email never signs
   in as somebody else, whether or not the email has an account.
-- **The same queries run for every email.**
+- **The same one query runs for every email**, and none for its passkeys.
 
-Without Laravel, pass a `decoyKey` (at least 32 secret random bytes, the same in
-every process) to `PasskeyServer`, and the typed name whether or not you know it:
+Without Laravel, pass the typed name whether or not you know it:
 
 ```php
 $server->within(
@@ -486,10 +490,17 @@ $server->within(
 );
 ```
 
-**What is not closed.** Loading the rows of an account that has passkeys takes a
-little longer than finding none: about 0.2 ms of a 2 ms request in our own
-measurement, on in-memory SQLite. So keep the endpoint rate-limited. The made-up entries ignore
-case; if your database compares emails case-sensitively, store them in lower case.
+A handle without a `username` lists that account's passkeys, so keep that for an
+account the caller is already signed in to.
+
+**Older security keys.** A key that cannot store passkeys only answers when the
+server lists its credential. If your users have such keys, set
+`PASSKEYS_LIST_CREDENTIALS_FOR_USERNAME=true` (or `listCredentialsForUsername: true`
+on `PasskeyServer`). **Anybody can then type an email and see whether it has
+passkeys**, how many, and of what kind. Leave it off unless you need it.
+
+**Timing is not covered.** A database can take longer to find an account than to
+find none. Keep the endpoint rate-limited.
 
 ### Running inside an iframe
 

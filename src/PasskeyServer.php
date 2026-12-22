@@ -21,12 +21,9 @@ use FancyPasskeys\Contracts\ChallengeStore;
 use FancyPasskeys\Contracts\CredentialStore;
 use FancyPasskeys\Support\Base64Url;
 use FancyPasskeys\Support\CounterCheck;
-use FancyPasskeys\Support\Decoys;
 use FancyPasskeys\Support\ListedTopOrigins;
 use FancyPasskeys\Support\WireFormat;
 use InvalidArgumentException;
-use LogicException;
-use SensitiveParameter;
 use stdClass;
 use Symfony\Component\Serializer\Encoder\JsonEncode;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
@@ -111,8 +108,6 @@ final class PasskeyServer
     /** @var Closure(int): string */
     private readonly Closure $random;
 
-    private readonly ?Decoys $decoys;
-
     private CeremonyContext $context;
 
     /**
@@ -122,9 +117,14 @@ final class PasskeyServer
      * @param  LoginCertificates|null  $certificates  Optional login certificates.
      *                                                Null (the default): none are
      *                                                issued and nothing is called.
-     * @param  string|null  $decoyKey  At least 32 secret random bytes, the same in
-     *                                 every process. Needed for sign-in by username
-     *                                 ({@see CeremonyContext::$username}).
+     * @param  bool  $listCredentialsForUsername  List the account's passkeys when a
+     *                                            sign-in starts with a typed name
+     *                                            ({@see CeremonyContext::$username}).
+     *                                            THIS TELLS ANYBODY WHO TYPES A NAME
+     *                                            WHETHER IT HAS PASSKEYS, and how many.
+     *                                            Only for users whose passkeys a browser
+     *                                            cannot find without the list, which
+     *                                            older security keys make.
      */
     public function __construct(
         public readonly RelyingParty $rp,
@@ -134,9 +134,8 @@ final class PasskeyServer
         ?Closure $now = null,
         ?Closure $randomBytes = null,
         private readonly ?LoginCertificates $certificates = null,
-        #[SensitiveParameter] ?string $decoyKey = null,
+        private readonly bool $listCredentialsForUsername = false,
     ) {
-        $this->decoys = $decoyKey === null ? null : new Decoys($decoyKey);
         $this->context = new CeremonyContext();
         $this->clock = $now ?? static fn (): int => (int) (microtime(true) * 1000);
         $this->random = $randomBytes ?? static fn (int $length): string => random_bytes($length);
@@ -467,10 +466,12 @@ final class PasskeyServer
      * @param  string|null  $userHandle  Null for the discoverable (usernameless)
      *                                   flow: `allowCredentials` is empty and the
      *                                   browser shows an account picker.
-     *                                   With {@see CeremonyContext::$username}, an
-     *                                   unknown name and an account without passkeys
-     *                                   get made-up entries, and the ceremony cannot
-     *                                   be finished by another account.
+     *                                   With {@see CeremonyContext::$username} nothing
+     *                                   is listed either, whoever it is, unless the
+     *                                   server was told to list. Without one, this
+     *                                   account's passkeys are listed, so do that only
+     *                                   for an account the caller already has. Either
+     *                                   way no other account can finish.
      * @return array{state: string, publicKey: array<string, mixed>}
      */
     public function startAuthentication(?string $userHandle = null): array
@@ -478,42 +479,14 @@ final class PasskeyServer
         $challenge = ($this->random)(32);
         $state = Base64Url::encode(($this->random)(32));
 
-        $username = $this->context->username;
-        $made = null;
-        $madeUp = [];
-        $allowed = [];
-
-        if ($username !== null) {
-            $decoys = $this->decoys ?? throw new LogicException(
-                'Sign-in by username needs a $decoyKey on PasskeyServer, or the answer tells strangers who has an account.'
-            );
-            // Always both, so that every name costs the same work.
-            $made = $decoys->handle($username);
-            $madeUp = array_map(
-                static fn (string $id): PublicKeyCredentialDescriptor => PublicKeyCredentialDescriptor::create(
-                    PublicKeyCredentialDescriptor::CREDENTIAL_TYPE_PUBLIC_KEY,
-                    $id,
-                    ['hybrid', 'internal'],
-                ),
-                $decoys->credentialIds($username),
-            );
-        }
-
-        if ($userHandle !== null) {
-            $allowed = $this->descriptorsFor($userHandle);
-        } elseif ($made !== null) {
-            try {
-                // Only for the time it takes: nobody has this handle.
-                $this->descriptorsFor($made);
-            } catch (Throwable) {
-                // A store that refuses its format must not turn an unknown name into a 500.
-            }
-        }
+        $typed = $this->context->username !== null;
+        $listed = $userHandle !== null && (! $typed || $this->listCredentialsForUsername);
 
         $this->challenges->put($state, new ChallengeRecord(
             Base64Url::encode($challenge),
             CeremonyType::Authentication,
-            $userHandle ?? $made,
+            // An unknown name is bound to a handle nobody has.
+            $userHandle ?? ($typed ? Base64Url::encode(($this->random)(32)) : null),
             $this->expiryFromNow(),
             $this->sessionDigest(),
         ));
@@ -521,7 +494,7 @@ final class PasskeyServer
         $options = PublicKeyCredentialRequestOptions::create(
             $challenge,
             $this->rp->id,
-            $allowed === [] ? $madeUp : $allowed,
+            $listed ? $this->descriptorsFor($userHandle) : [],
             $this->policy->userVerification,
             $this->policy->timeoutMs,
         );

@@ -145,6 +145,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | List passkeys for a typed email (optional, OFF by default)
+    |--------------------------------------------------------------------------
+    |
+    | When true, POST login/options lists the passkeys of the email it gets. THIS
+    | TELLS ANYBODY WHO TYPES AN EMAIL WHETHER IT HAS PASSKEYS, and how many. Turn
+    | it on only if your users have passkeys that a browser cannot find without the
+    | list, which older security keys make.
+    |
+    */
+
+    'list_credentials_for_username' => (bool) env('PASSKEYS_LIST_CREDENTIALS_FOR_USERNAME', false),
+
+    /*
+    |--------------------------------------------------------------------------
     | Session binding (optional, OFF by default)
     |--------------------------------------------------------------------------
     |

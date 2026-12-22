@@ -88,21 +88,13 @@ class PasskeysServiceProvider extends ServiceProvider
             $app->make(ChallengeStore::class),
             $app->make(CredentialStore::class),
             certificates: self::loginCertificates($app),
-            decoyKey: self::decoyKey($app),
+            listCredentialsForUsername: (bool) $app['config']->get('passkeys.list_credentials_for_username', false),
         ));
 
         $this->app->singleton(PasskeyManager::class, static fn ($app): PasskeyManager => new PasskeyManager(
             $app->make(PasskeyServer::class),
         ));
         $this->app->alias(PasskeyManager::class, 'passkeys');
-    }
-
-    /** The same in every process, secret, and only good for this: derived from APP_KEY. */
-    private static function decoyKey(Application $app): ?string
-    {
-        $key = $app['config']->get('app.key');
-
-        return is_string($key) && $key !== '' ? hash_hmac('sha256', 'fancy-passkeys decoys', $key, true) : null;
     }
 
     /**

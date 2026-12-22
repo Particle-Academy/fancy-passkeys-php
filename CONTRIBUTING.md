@@ -101,9 +101,12 @@ database drivers; the apc branch has no test, as CI has no APCu.
 ### 5. What a stranger can observe
 
 `tests/Laravel/HardeningTest.php` runs whole ceremonies through the routes: a
-known and an unknown credential answer alike on every failure, every email answers
-alike (`src/Support/Decoys.php`), and a registration belongs to the account that
-started it.
+known and an unknown credential answer alike on every failure, every email gets the
+same bytes apart from `state` and `challenge`, and a registration belongs to the
+account that started it. Do not fill `allowCredentials` with anything made up: real
+entries differ in count, length and transports, so it never blends in.
+`list_credentials_for_username` gives this up, on purpose. A malformed outer body is
+Laravel's own 422, by decision.
 
 `PasskeyServer::within()` carries what the request knows. It is a wrapper, not an
 argument, because apps override `PasskeyManager`'s methods and PHP refuses an

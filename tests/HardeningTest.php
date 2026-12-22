@@ -20,14 +20,14 @@ use FancyPasskeys\Tests\Support\SoftwareAuthenticator;
  * tests/Laravel/HardeningTest.php runs them through the routes.
  */
 
-function hardeningServer(?InMemoryCredentialStore $credentials = null, ?ChallengeStore $challenges = null, ?string $decoyKey = null): PasskeyServer
+function hardeningServer(?InMemoryCredentialStore $credentials = null, ?ChallengeStore $challenges = null, bool ...$options): PasskeyServer
 {
     return new PasskeyServer(
         testRelyingParty(),
         PasskeyPolicy::default(),
         $challenges ?? new InMemoryChallengeStore(),
         $credentials ?? new InMemoryCredentialStore(),
-        decoyKey: $decoyKey,
+        ...$options,
     );
 }
 
@@ -69,15 +69,25 @@ it('checks the signed-in account only inside within(), and forgets it afterwards
     expect($server->finishRegistration($started['state'], $response)['credential']->userHandle)->toBe(ALICE_HANDLE);
 });
 
-it('needs a decoy key of 32 bytes for sign-in by username', function () {
-    $start = fn (PasskeyServer $server) => $server->within(
-        new CeremonyContext(username: 'nobody'),
-        fn () => $server->startAuthentication(),
-    );
+it('lists passkeys for a user handle, but not for a typed name unless told to', function () {
+    $credentials = new InMemoryCredentialStore();
+    $enrolled = hardeningServer($credentials);
+    $started = $enrolled->startRegistration(new PasskeyUser(ALICE_HANDLE, 'alice', 'Alice'));
+    $enrolled->finishRegistration($started['state'], (new SoftwareAuthenticator('one'))->register($started['publicKey']['challenge']));
 
-    expect(fn () => $start(hardeningServer()))->toThrow(LogicException::class, 'decoyKey');
-    expect(fn () => hardeningServer(decoyKey: 'short'))->toThrow(InvalidArgumentException::class);
-    expect($start(hardeningServer(decoyKey: str_repeat('k', 32)))['publicKey']['allowCredentials'])->not->toBe([]);
+    $listed = fn (PasskeyServer $server, ?string $username, ?string $handle): int => count($server->within(
+        new CeremonyContext(username: $username),
+        fn () => $server->startAuthentication($handle),
+    )['publicKey']['allowCredentials']);
+    $default = hardeningServer($credentials);
+    $listing = hardeningServer($credentials, listCredentialsForUsername: true);
+
+    // Without a typed name the app itself vouches for the account.
+    expect($listed($default, null, ALICE_HANDLE))->toBe(1);
+    expect($listed($default, 'alice', ALICE_HANDLE))->toBe(0);
+    expect($listed($default, 'nobody', null))->toBe(0);
+    expect($listed($listing, 'alice', ALICE_HANDLE))->toBe(1);
+    expect($listed($listing, 'nobody', null))->toBe(0);
 });
 
 it('fails closed when a store drops the session binding, and when the session is empty', function () {
