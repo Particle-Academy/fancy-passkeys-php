@@ -34,6 +34,16 @@ return [
         // "*.example.com". Off by default, and turning it on should be a
         // deliberate, reviewed decision.
         'allow_subdomains' => (bool) env('PASSKEYS_ALLOW_SUBDOMAINS', false),
+
+        // The sites that may show your sign-in page inside a cross-origin
+        // iframe, comma-separated exact https origins. Empty: a framed ceremony
+        // is refused. Another subdomain of your own site counts. Some browsers do
+        // not say who framed the page and are accepted once this is set, so also
+        // send a "Content-Security-Policy: frame-ancestors" header.
+        'top_origins' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('PASSKEYS_TOP_ORIGINS', ''))
+        ))),
     ],
 
     /*
@@ -122,12 +132,30 @@ return [
     | default cache store. Note that the 'array' driver is per-process and will
     | break the ceremony across workers.
     |
+    | The store must be able to redeem a challenge exactly once: redis, database,
+    | memcached, dynamodb, file, failover, apc, or any store with locks. The
+    | storage, session and octane drivers cannot, and are refused.
+    |
     */
 
     'cache' => [
         'store' => env('PASSKEYS_CACHE_STORE'),
         'prefix' => 'passkeys:challenge:',
     ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Session binding (optional, OFF by default)
+    |--------------------------------------------------------------------------
+    |
+    | When true, a ceremony finishes only in the browser session it started in.
+    | The passkey routes need a session (the 'web' middleware), and your app must
+    | not change the session ID between the two requests. A ChallengeStore of your
+    | own must keep ChallengeRecord::$session.
+    |
+    */
+
+    'bind_to_session' => (bool) env('PASSKEYS_BIND_TO_SESSION', false),
 
     /*
     |--------------------------------------------------------------------------

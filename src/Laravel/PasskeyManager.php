@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FancyPasskeys\Laravel;
 
+use Closure;
+use FancyPasskeys\CeremonyContext;
 use FancyPasskeys\PasskeyServer;
 use FancyPasskeys\PasskeyUser;
 use FancyPasskeys\StoredCredential;
@@ -24,6 +26,19 @@ readonly class PasskeyManager
     public function server(): PasskeyServer
     {
         return $this->server;
+    }
+
+    /**
+     * Run ceremony calls with what this request knows; see {@see PasskeyServer::within()}.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     */
+    public function within(CeremonyContext $context, Closure $callback): mixed
+    {
+        return $this->server->within($context, $callback);
     }
 
     /** @return array{state: string, publicKey: array<string, mixed>} */

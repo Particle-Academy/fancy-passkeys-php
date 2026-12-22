@@ -57,7 +57,11 @@ server-side package it is found with `search-backend-packages` (stack `php`);
 - **Framework-free:** `new PasskeyServer(new RelyingParty($id, $name, $origins),
   PasskeyPolicy::default(), $challengeStore, $credentialStore)` with
   `startRegistration(new PasskeyUser(...))`, `finishRegistration`,
-  `startAuthentication()`, `finishAuthentication`.
+  `startAuthentication()`, `finishAuthentication`. Wrap the calls in
+  `$server->within(new CeremonyContext(...), fn () => ...)`: `userHandle` (the
+  account signed in now) when finishing a registration, always; `username` (what
+  was typed, known or not) when starting a sign-in by name, which also needs
+  `decoyKey` on the server. The Laravel controllers do this.
 - **Stores:** implement `ChallengeStore` (`put`, `pull`) and `CredentialStore`;
   or use `Support\InMemoryChallengeStore` / `Support\InMemoryCredentialStore`
   (one process) and `Laravel\CacheChallengeStore` /
@@ -79,8 +83,16 @@ server-side package it is found with `search-backend-packages` (stack `php`);
   rate limiter when registered, and does not skip a configured 2FA challenge.
 - **Do not dispatch `Login` yourself after a passkey login**; it already fired,
   and listeners would double-count.
-- **`ChallengeStore::pull()` must delete as it reads** and treat an expired
-  record as absent. That is the anti-replay mechanism.
+- **`ChallengeStore::pull()` must delete as it reads**, atomically, and treat an
+  expired record as absent. That is the anti-replay mechanism.
+- **The storage, session and octane cache drivers are refused** for challenges.
+  Set `PASSKEYS_CACHE_STORE` to redis, database, memcached, dynamodb or file.
+- **A non-empty `allowCredentials` does not mean the account exists.** Every email
+  gets one.
+- **Your page runs in a cross-origin iframe?** Set `PASSKEYS_TOP_ORIGINS`, or every
+  ceremony is `origin_not_allowed`.
+- **Your own routes or controllers?** Finish a registration inside `within()` with
+  the signed-in user's `passkeyUserHandle()`, as the package's controller does.
 - **`CredentialStore::save()` throws on a duplicate id**; keep the unique index
   on `credential_id`.
 - **Three error codes are redacted on the wire** to `verification_failed`

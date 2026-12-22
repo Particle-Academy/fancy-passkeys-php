@@ -11,6 +11,47 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Security
+
+Update if you use this package. Most Laravel apps have nothing to change.
+
+- **BREAKING: sign-in by email no longer reveals whether an email has an account
+  or passkeys.** `login/options` now offers passkeys of the same shape for every
+  email, and a sign-in started for one email can only be finished by that
+  account. **What to do:** nothing in Laravel, unless your UI read an empty
+  `allowCredentials` as "no account", or let people sign in to another account
+  after typing an unknown email; use the flow without an email for that. Without
+  Laravel, pass `decoyKey` and the typed name; see "User enumeration" in the
+  README. Nothing changes when no email is sent.
+- **BREAKING: a ceremony inside a cross-origin iframe is refused** with
+  `origin_not_allowed`. **What to do:** nothing, unless your sign-in page is
+  embedded on another origin (another subdomain counts). Then list the embedding
+  sites in `PASSKEYS_TOP_ORIGINS`.
+- **BREAKING: a challenge is redeemed exactly once, also by requests that arrive
+  at the same moment**, on the redis, database, memcached, dynamodb, file,
+  failover, array and apc cache drivers. The storage, session and octane drivers
+  cannot do that and are now refused on the first passkey request. **What to do:**
+  nothing, unless your default cache store is one of those three; then set
+  `PASSKEYS_CACHE_STORE` to another one. If you wrote your own `ChallengeStore`,
+  check that its `pull()` is atomic.
+- **A registration is finished only by the account that started it**, so
+  `PasskeyRegistered` always names the account the passkey is stored on. **What to
+  do:** nothing if you use the package's routes. If you call `finishRegistration`
+  yourself, wrap it in `within()` with the signed-in account's handle.
+- **A registration whose attested credential ID differs from the one in the
+  response is refused.** Browsers never send one. Nothing to do.
+
+### Added
+
+- `PasskeyServer::within()` and `CeremonyContext`: tell the server which account is
+  signed in, which name was typed, and which session the request belongs to. No
+  existing method signature changed.
+- `passkeys.rp.top_origins` (`PASSKEYS_TOP_ORIGINS`) and `RelyingParty::$topOrigins`.
+- **Optional binding of a ceremony to the browser session**:
+  `passkeys.bind_to_session` (`PASSKEYS_BIND_TO_SESSION`), off by default. A
+  `ChallengeStore` of your own must keep the new optional
+  `ChallengeRecord::$session` when you turn it on.
+
 ## [0.4.0] - 2026-11-19
 
 ### Changed

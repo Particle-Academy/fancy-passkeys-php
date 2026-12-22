@@ -46,9 +46,14 @@ final class SoftwareAuthenticator
         return Base64Url::encode($this->rawCredentialId);
     }
 
-    /** @return array<string, mixed> `RegistrationResponseJSON` */
-    public function register(string $challenge): array
+    /**
+     * @param  array<string, mixed>  $clientData  Merged into the client data.
+     * @param  string|null  $reportedId  Name another credential than the attested one.
+     * @return array<string, mixed> `RegistrationResponseJSON`
+     */
+    public function register(string $challenge, array $clientData = [], ?string $reportedId = null): array
     {
+        $id = $reportedId ?? $this->credentialId();
         $attestedCredentialData = str_repeat("\0", 16)
             . pack('n', strlen($this->rawCredentialId))
             . $this->rawCredentialId
@@ -64,11 +69,11 @@ final class SoftwareAuthenticator
             ->add(TextStringObject::create('authData'), ByteStringObject::create($authData));
 
         return [
-            'id' => $this->credentialId(),
-            'rawId' => $this->credentialId(),
+            'id' => $id,
+            'rawId' => $id,
             'type' => 'public-key',
             'response' => [
-                'clientDataJSON' => Base64Url::encode($this->clientData('webauthn.create', $challenge)),
+                'clientDataJSON' => Base64Url::encode($this->clientData('webauthn.create', $challenge, $clientData)),
                 'attestationObject' => Base64Url::encode((string) $attestationObject),
                 'transports' => ['internal'],
             ],
@@ -76,17 +81,28 @@ final class SoftwareAuthenticator
         ];
     }
 
-    /** @return array<string, mixed> `AuthenticationResponseJSON` */
-    public function assert(string $challenge, ?string $userHandle = null): array
-    {
-        $this->counter++;
+    /**
+     * @param  array<string, mixed>  $clientData  Merged into the client data.
+     * @param  int|null  $count  Report this count instead of the next one.
+     * @return array<string, mixed> `AuthenticationResponseJSON`
+     */
+    public function assert(
+        string $challenge,
+        ?string $userHandle = null,
+        array $clientData = [],
+        ?int $count = null,
+        ?string $rpId = null,
+        bool $userVerified = true,
+        bool $forged = false,
+    ): array {
+        $this->counter = $count ?? $this->counter + 1;
 
-        // UP | UV, no attested credential data.
-        $authData = hash('sha256', $this->rpId, true) . chr(0x01 | 0x04) . pack('N', $this->counter);
-        $clientData = $this->clientData('webauthn.get', $challenge);
+        // UP, UV unless told otherwise, no attested credential data.
+        $authData = hash('sha256', $rpId ?? $this->rpId, true) . chr($userVerified ? 0x05 : 0x01) . pack('N', $this->counter);
+        $clientData = $this->clientData('webauthn.get', $challenge, $clientData);
 
         $signature = sodium_crypto_sign_detached(
-            $authData . hash('sha256', $clientData, true),
+            $forged ? 'something else' : $authData . hash('sha256', $clientData, true),
             sodium_crypto_sign_secretkey($this->keyPair),
         );
 
@@ -110,7 +126,7 @@ final class SoftwareAuthenticator
     }
 
     /** COSE OKP key: kty 1 (OKP), alg -8 (EdDSA), crv 6 (Ed25519), x. */
-    private function coseKey(): string
+    public function coseKey(): string
     {
         return (string) MapObject::create()
             ->add(UnsignedIntegerObject::create(1), UnsignedIntegerObject::create(1))
@@ -119,13 +135,14 @@ final class SoftwareAuthenticator
             ->add(NegativeIntegerObject::create(-2), ByteStringObject::create(sodium_crypto_sign_publickey($this->keyPair)));
     }
 
-    private function clientData(string $type, string $challenge): string
+    /** @param array<string, mixed> $overrides */
+    private function clientData(string $type, string $challenge, array $overrides = []): string
     {
-        return json_encode([
+        return json_encode(array_merge([
             'type' => $type,
             'challenge' => $challenge,
             'origin' => $this->origin,
             'crossOrigin' => false,
-        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
+        ], $overrides), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     }
 }

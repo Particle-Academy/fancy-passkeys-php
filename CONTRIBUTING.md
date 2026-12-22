@@ -89,6 +89,26 @@ is empty, throws from `RelyingParty`'s constructor. Deferred, it surfaces as
 every login failing in production with an opaque message. `RelyingPartyTest`
 covers it.
 
+### 4. A challenge is redeemed once, also by two requests at once
+
+`CacheChallengeStore::pull()` claims the challenge with an atomic operation, reads
+it again, deletes it, and only then gives the claim back. Laravel's own
+`Cache::pull()` is a read and then a delete. On the database driver the claim is
+an insert in the cache table, because an app may not have `cache_locks`.
+`tests/ChallengeRedemptionTest.php` proves it with real processes on the file and
+database drivers; the apc branch has no test, as CI has no APCu.
+
+### 5. What a stranger can observe
+
+`tests/Laravel/HardeningTest.php` runs whole ceremonies through the routes: a
+known and an unknown credential answer alike on every failure, every email answers
+alike (`src/Support/Decoys.php`), and a registration belongs to the account that
+started it.
+
+`PasskeyServer::within()` carries what the request knows. It is a wrapper, not an
+argument, because apps override `PasskeyManager`'s methods and PHP refuses an
+override whose signature lacks a new parameter. Do not add parameters there.
+
 ## Laravel bridge: augment Fortify, never replace it
 
 The starter kit and showcase run Fortify with Inertia views. Password login,

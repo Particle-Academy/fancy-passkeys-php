@@ -21,8 +21,12 @@ use FancyPasskeys\Contracts\ChallengeStore;
 use FancyPasskeys\Contracts\CredentialStore;
 use FancyPasskeys\Support\Base64Url;
 use FancyPasskeys\Support\CounterCheck;
+use FancyPasskeys\Support\Decoys;
+use FancyPasskeys\Support\ListedTopOrigins;
 use FancyPasskeys\Support\WireFormat;
 use InvalidArgumentException;
+use LogicException;
+use SensitiveParameter;
 use stdClass;
 use Symfony\Component\Serializer\Encoder\JsonEncode;
 use Symfony\Component\Serializer\Normalizer\AbstractObjectNormalizer;
@@ -107,6 +111,10 @@ final class PasskeyServer
     /** @var Closure(int): string */
     private readonly Closure $random;
 
+    private readonly ?Decoys $decoys;
+
+    private CeremonyContext $context;
+
     /**
      * @param  (Closure(): int)|null  $now  Epoch milliseconds.
      * @param  (Closure(int): string)|null  $randomBytes  CSPRNG. Never a timestamp,
@@ -114,6 +122,9 @@ final class PasskeyServer
      * @param  LoginCertificates|null  $certificates  Optional login certificates.
      *                                                Null (the default): none are
      *                                                issued and nothing is called.
+     * @param  string|null  $decoyKey  At least 32 secret random bytes, the same in
+     *                                 every process. Needed for sign-in by username
+     *                                 ({@see CeremonyContext::$username}).
      */
     public function __construct(
         public readonly RelyingParty $rp,
@@ -123,7 +134,10 @@ final class PasskeyServer
         ?Closure $now = null,
         ?Closure $randomBytes = null,
         private readonly ?LoginCertificates $certificates = null,
+        #[SensitiveParameter] ?string $decoyKey = null,
     ) {
+        $this->decoys = $decoyKey === null ? null : new Decoys($decoyKey);
+        $this->context = new CeremonyContext();
         $this->clock = $now ?? static fn (): int => (int) (microtime(true) * 1000);
         $this->random = $randomBytes ?? static fn (int $length): string => random_bytes($length);
 
@@ -161,6 +175,30 @@ final class PasskeyServer
         $this->algorithms = $algorithms;
     }
 
+    /**
+     * Run `$callback` with what the app knows about this request, and return what
+     * it returns. Every ceremony call made inside it is checked against `$context`.
+     *
+     * A wrapper rather than one more argument to each method, so it also holds when
+     * the call goes through an app's own subclass of the Laravel manager.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     */
+    public function within(CeremonyContext $context, Closure $callback): mixed
+    {
+        $previous = $this->context;
+        $this->context = $context;
+
+        try {
+            return $callback();
+        } finally {
+            $this->context = $previous;
+        }
+    }
+
     /** The login-certificate configuration, or null when certificates are off. */
     public function certificates(): ?LoginCertificates
     {
@@ -184,6 +222,10 @@ final class PasskeyServer
         // (`setSecuredRelyingPartyId()` is deprecated in 5.2 and is dead code
         // once an explicit origin list is set, so it is deliberately not used.)
         $factory->setAllowedOrigins($origins, $this->rp->allowSubdomains);
+
+        if ($this->rp->topOrigins !== []) {
+            $factory->enableTopOriginValidator(new ListedTopOrigins($this->rp->topOrigins));
+        }
 
         return $factory;
     }
@@ -221,6 +263,25 @@ final class PasskeyServer
             );
         } catch (AuthenticatorResponseVerificationException $e) {
             throw PasskeyException::originNotAllowed($e);
+        }
+
+        /*
+         * A cross-origin frame is refused unless the app listed who may embed it.
+         * The library only looks at a frame that names its top origin, and not
+         * every browser does.
+         */
+        ['crossOrigin' => $crossOrigin, 'topOrigin' => $topOrigin] = get_object_vars($response->clientDataJSON);
+
+        if (! $crossOrigin && $topOrigin === null) {
+            return;
+        }
+
+        if (
+            ! $crossOrigin
+            || $this->rp->topOrigins === []
+            || ($topOrigin !== null && ! in_array($topOrigin, $this->rp->topOrigins, true))
+        ) {
+            throw PasskeyException::originNotAllowed();
         }
     }
 
@@ -282,6 +343,7 @@ final class PasskeyServer
             CeremonyType::Registration,
             $user->handle,
             $this->expiryFromNow(),
+            $this->sessionDigest(),
         ));
 
         $options = $this->creationOptions(
@@ -320,6 +382,12 @@ final class PasskeyServer
         //     its signature is. Inverting this ordering (verify, then delete)
         //     makes a captured response replayable forever.
         $challenge = $this->pullChallenge($state, CeremonyType::Registration);
+
+        // The account signed in now must be the one that started, or its passkey
+        // would be stored on somebody else's account.
+        if ($this->context->userHandle !== null && $this->context->userHandle !== $challenge->userHandle) {
+            throw PasskeyException::userHandleMismatch();
+        }
 
         $credential = $this->deserialize($response);
         $attestation = $credential->response;
@@ -377,6 +445,11 @@ final class PasskeyServer
 
         $stored = $this->toStoredCredential($record, $name);
 
+        // The ID looked up in (2) must be the ID that was attested.
+        if ($stored->id !== $credentialId) {
+            throw PasskeyException::verificationFailed();
+        }
+
         // (4) The store enforces uniqueness again, this time with an index
         //     behind it. The check above races; the index does not.
         $this->credentials->save($stored);
@@ -394,6 +467,10 @@ final class PasskeyServer
      * @param  string|null  $userHandle  Null for the discoverable (usernameless)
      *                                   flow: `allowCredentials` is empty and the
      *                                   browser shows an account picker.
+     *                                   With {@see CeremonyContext::$username}, an
+     *                                   unknown name and an account without passkeys
+     *                                   get made-up entries, and the ceremony cannot
+     *                                   be finished by another account.
      * @return array{state: string, publicKey: array<string, mixed>}
      */
     public function startAuthentication(?string $userHandle = null): array
@@ -401,17 +478,50 @@ final class PasskeyServer
         $challenge = ($this->random)(32);
         $state = Base64Url::encode(($this->random)(32));
 
+        $username = $this->context->username;
+        $made = null;
+        $madeUp = [];
+        $allowed = [];
+
+        if ($username !== null) {
+            $decoys = $this->decoys ?? throw new LogicException(
+                'Sign-in by username needs a $decoyKey on PasskeyServer, or the answer tells strangers who has an account.'
+            );
+            // Always both, so that every name costs the same work.
+            $made = $decoys->handle($username);
+            $madeUp = array_map(
+                static fn (string $id): PublicKeyCredentialDescriptor => PublicKeyCredentialDescriptor::create(
+                    PublicKeyCredentialDescriptor::CREDENTIAL_TYPE_PUBLIC_KEY,
+                    $id,
+                    ['hybrid', 'internal'],
+                ),
+                $decoys->credentialIds($username),
+            );
+        }
+
+        if ($userHandle !== null) {
+            $allowed = $this->descriptorsFor($userHandle);
+        } elseif ($made !== null) {
+            try {
+                // Only for the time it takes: nobody has this handle.
+                $this->descriptorsFor($made);
+            } catch (Throwable) {
+                // A store that refuses its format must not turn an unknown name into a 500.
+            }
+        }
+
         $this->challenges->put($state, new ChallengeRecord(
             Base64Url::encode($challenge),
             CeremonyType::Authentication,
-            $userHandle,
+            $userHandle ?? $made,
             $this->expiryFromNow(),
+            $this->sessionDigest(),
         ));
 
         $options = PublicKeyCredentialRequestOptions::create(
             $challenge,
             $this->rp->id,
-            $userHandle === null ? [] : $this->descriptorsFor($userHandle),
+            $allowed === [] ? $madeUp : $allowed,
             $this->policy->userVerification,
             $this->policy->timeoutMs,
         );
@@ -557,7 +667,9 @@ final class PasskeyServer
     {
         $record = $this->challenges->pull($state);
 
-        if ($record === null) {
+        // To another session this ceremony does not exist. A record that lost its
+        // binding, or a caller that stopped sending one, is refused too.
+        if ($record === null || $record->session !== $this->sessionDigest()) {
             throw PasskeyException::challengeNotFound();
         }
 
@@ -724,6 +836,18 @@ final class PasskeyServer
             $stored->backedUp,
             $stored->uvInitialized,
         );
+    }
+
+    /** What a challenge record keeps of the session: enough to compare, nothing to steal. */
+    private function sessionDigest(): ?string
+    {
+        $session = $this->context->session;
+
+        if ($session === '') {
+            throw new InvalidArgumentException('The session must be text that identifies the caller\'s browser session.');
+        }
+
+        return $session === null ? null : Base64Url::encode(hash('sha256', "fancy-passkeys session\0" . $session, true));
     }
 
     private function expiryFromNow(): int

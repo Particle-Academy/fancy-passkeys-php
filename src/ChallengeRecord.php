@@ -19,12 +19,16 @@ final readonly class ChallengeRecord
      * @param  string|null  $userHandle  base64url, or null for the discoverable
      *                                   (usernameless) authentication flow.
      * @param  int  $expiresAt  Epoch milliseconds.
+     * @param  string|null  $session  A digest of the browser session the ceremony
+     *                                started in, only when the app binds ceremonies
+     *                                to sessions. A store must then return it.
      */
     public function __construct(
         public string $challenge,
         public CeremonyType $type,
         public ?string $userHandle,
         public int $expiresAt,
+        public ?string $session = null,
     ) {
     }
 

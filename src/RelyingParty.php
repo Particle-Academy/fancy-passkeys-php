@@ -38,12 +38,16 @@ final class RelyingParty
      *                                                          list can also be a callable
      *                                                          array; wrap a method with
      *                                                          `$this->origins(...)`.
+     * @param  list<string>  $topOrigins  The sites that may show a ceremony inside a
+     *                                    cross-origin iframe, as exact https origins.
+     *                                    Empty: a framed ceremony is refused.
      */
     public function __construct(
         public readonly string $id,
         public readonly string $name,
         array|Closure $origins,
         public readonly bool $allowSubdomains = false,
+        public readonly array $topOrigins = [],
     ) {
         if (trim($id) === '') {
             throw new InvalidArgumentException('The relying party ID cannot be empty.');
@@ -62,6 +66,21 @@ final class RelyingParty
                     $id
                 )
             );
+        }
+
+        foreach ($topOrigins as $topOrigin) {
+            $parts = is_string($topOrigin) ? parse_url($topOrigin) : false;
+            $exact = is_array($parts)
+                ? 'https://' . strtolower($parts['host'] ?? '') . (isset($parts['port']) ? ':' . $parts['port'] : '')
+                : null;
+
+            if ($topOrigin !== $exact || ! isset($parts['host'])) {
+                throw new InvalidArgumentException(sprintf(
+                    'Top origin "%s" must be exactly an https origin in lower case, with no path or trailing '
+                    . 'slash, e.g. "https://partner.example".',
+                    is_string($topOrigin) ? $topOrigin : get_debug_type($topOrigin),
+                ));
+            }
         }
 
         $this->origins = $origins instanceof Closure ? $origins : $this->validateOrigins($origins);

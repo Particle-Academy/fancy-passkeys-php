@@ -144,12 +144,13 @@ it('keeps enrollment behind the auth middleware', function () {
     $this->postJson('/passkeys/register/options')->assertUnauthorized();
 });
 
-it('returns options with an empty allowCredentials for an unknown email', function () {
+it('returns options with a passkey to try for an unknown email', function () {
     $response = $this->postJson('/passkeys/login/options', ['email' => 'nobody@example.com']);
 
-    // A 404 here is a free user-enumeration endpoint.
+    // A 404 here is a free user-enumeration endpoint, and so is an empty list.
+    // HardeningTest compares the known and unknown cases.
     $response->assertOk();
-    $response->assertJsonPath('publicKey.allowCredentials', []);
+    $response->assertJsonPath('publicKey.allowCredentials.0.type', 'public-key');
     $response->assertJsonStructure(['state', 'publicKey' => ['challenge', 'rpId', 'timeout', 'userVerification']]);
     expect($response->headers->get('Cache-Control'))->toContain('no-store');
 });
@@ -165,9 +166,9 @@ it('returns the same shape for a known email as an unknown one', function () {
     $unknown->assertOk();
 
     // A user with no passkeys yet is indistinguishable from a user who does not
-    // exist. (The timing difference is not closed — the README says so.)
+    // exist.
     expect(array_keys($known->json('publicKey')))->toBe(array_keys($unknown->json('publicKey')));
-    expect($known->json('publicKey.allowCredentials'))->toBe([]);
+    expect($known->json('publicKey.allowCredentials.0'))->toHaveKeys(['type', 'id', 'transports']);
 });
 
 it('offers the user\'s credentials when the email is known', function () {

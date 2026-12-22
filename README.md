@@ -189,7 +189,7 @@ Events you can listen to:
 No Laravel, no container, no config files:
 
 ```php
-use FancyPasskeys\{PasskeyServer, PasskeyPolicy, PasskeyUser, RelyingParty};
+use FancyPasskeys\{CeremonyContext, PasskeyServer, PasskeyPolicy, PasskeyUser, RelyingParty};
 
 $server = new PasskeyServer(
     new RelyingParty('example.com', 'Example App', ['https://example.com']),
@@ -202,7 +202,11 @@ $server = new PasskeyServer(
 ['state' => $state, 'publicKey' => $options] = $server->startRegistration(
     new PasskeyUser($userHandle, 'ada@example.com', 'Ada Lovelace')
 );
-['credential' => $credential] = $server->finishRegistration($state, $responseJson, 'MacBook Touch ID');
+// $signedIn: the handle of the account signed in NOW. Another account is refused.
+['credential' => $credential] = $server->within(
+    new CeremonyContext(userHandle: $signedIn),
+    fn () => $server->finishRegistration($state, $responseJson, 'MacBook Touch ID'),
+);
 
 // Authentication (discoverable: pass no handle)
 ['state' => $state, 'publicKey' => $options] = $server->startAuthentication();
@@ -230,7 +234,9 @@ interface ChallengeStore
 `pull()` must delete as it reads, and must treat an expired record as absent.
 This is the entire anti-replay mechanism: the finish handlers pull **before**
 they verify, so a replayed response fails at "no such challenge" no matter how
-valid its signature is.
+valid its signature is. **Two requests at the same moment must not both get it:**
+use one atomic operation (a `DELETE ... RETURNING`, Redis `GETDEL`, a lock), not a
+read followed by a delete.
 
 ```php
 interface CredentialStore
@@ -250,6 +256,13 @@ entirely — lookup is the caller's job now, which is why this interface exists.
 Ship-ready implementations: `Support\InMemoryChallengeStore` /
 `Support\InMemoryCredentialStore` (one process; tests and scripts), and
 `Laravel\CacheChallengeStore` / `Laravel\EloquentCredentialStore`.
+
+`CacheChallengeStore` redeems each challenge exactly once on Laravel's redis,
+database, memcached, dynamodb, file, failover, array and apc drivers, and on any
+other store that provides locks. The storage, session and octane drivers have no
+atomic operation, so it refuses them, with the reason, on the first passkey
+request. Point `PASSKEYS_CACHE_STORE` at another store if your default is one of
+those.
 
 ### Origins resolved at run time
 
@@ -374,6 +387,8 @@ expected to discover.
 | **Challenge size** | 32 CSPRNG bytes | Never a timestamp, counter, or hash of user data. |
 | **Challenge lifetime** | 300 s | Longer than the 60 s browser timeout so a slow but legitimate ceremony is not punished; short enough that a leaked options blob is worthless. |
 | **Challenge use** | **Single**, consumed by `pull()` | Read-and-delete in one operation, *before* verification. Read-then-verify-then-delete makes a captured valid response replayable forever, and nothing reports it. |
+| **Whose registration it is** | The account signed in at the end must be the one that started | Otherwise a passkey is stored on somebody else's account. |
+| **Cross-origin frames** | Refused (`origin_not_allowed`) | Browsers only report one when your page runs in an iframe on another origin. See "Running inside an iframe". |
 | **Challenge key** | An opaque random `state` handle | Keying the store by the challenge itself lets anyone who observed one options payload probe for it. |
 | **Ceremony binding** | Enforced | A registration challenge cannot be redeemed at the login endpoint. |
 | **Origins** | Exact-match allow-list | No wildcards, no regex, no "ends with". The request's own `Origin` header is never used to derive the expected value — that is checking the attacker's claim against itself. |
@@ -450,14 +465,47 @@ One honest caveat:
 
 ### User enumeration
 
-`POST /passkeys/login/options` with an unknown email returns **200 with an empty
-`allowCredentials`**, never a 404 — a 404 there is a free enumeration endpoint.
-A known user with no passkeys yet produces an identical response.
+The discoverable flow, the default, takes no username, so there is nothing to
+enumerate. Prefer it. When `POST /passkeys/login/options` does get an email:
 
-**The timing difference is not closed.** A real lookup happens either way, and
-we have not measured the delta. If timing-based enumeration is in your threat
-model, the discoverable flow — which takes no username at all, and is the
-default — has nothing to enumerate.
+- **Every email gets the same kind of answer.** An unknown email, and an account
+  without passkeys, get made-up entries in `allowCredentials` that stay the same
+  for that email. In Laravel they are derived from `APP_KEY`, so there is nothing
+  to set.
+- **Only that account can finish.** A sign-in started for one email never signs
+  in as somebody else, whether or not the email has an account.
+- **The same queries run for every email.**
+
+Without Laravel, pass a `decoyKey` (at least 32 secret random bytes, the same in
+every process) to `PasskeyServer`, and the typed name whether or not you know it:
+
+```php
+$server->within(
+    new CeremonyContext(username: $email),
+    fn () => $server->startAuthentication($user?->passkeyHandle),   // null when unknown
+);
+```
+
+**What is not closed.** Loading the rows of an account that has passkeys takes a
+little longer than finding none: about 0.2 ms of a 2 ms request in our own
+measurement, on in-memory SQLite. So keep the endpoint rate-limited. The made-up entries ignore
+case; if your database compares emails case-sensitively, store them in lower case.
+
+### Running inside an iframe
+
+A ceremony in a cross-origin iframe is refused unless you list the sites that may
+embed you: `PASSKEYS_TOP_ORIGINS=https://partner.example` (or `topOrigins` on
+`RelyingParty`). A page on another subdomain counts as another origin. Some
+browsers do not say which site framed the page; with a list set, those are
+accepted. Send a `Content-Security-Policy: frame-ancestors` header as well.
+
+### Binding a ceremony to the browser session (optional)
+
+`PASSKEYS_BIND_TO_SESSION=true` makes a ceremony finish only in the browser
+session it started in; anything else is `challenge_not_found`. Off by default. The
+passkey routes need a session (the `web` middleware has one), and a
+`ChallengeStore` of your own must keep `ChallengeRecord::$session`. Without
+Laravel, pass `session` in the `CeremonyContext` of all four calls.
 
 ---
 

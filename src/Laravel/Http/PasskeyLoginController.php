@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FancyPasskeys\Laravel\Http;
 
+use FancyPasskeys\CeremonyContext;
 use FancyPasskeys\Laravel\Events\PasskeyAuthenticated;
 use FancyPasskeys\Laravel\PasskeyManager;
 use FancyPasskeys\PasskeyException;
@@ -37,23 +38,20 @@ final class PasskeyLoginController
             'email' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $email = $validated['email'] ?? null;
+        $email = ($validated['email'] ?? '') === '' ? null : $validated['email'];
 
         /*
-         * An unknown email returns a well-formed payload with an empty
-         * allowCredentials — never a 404. A 404 here is a free user-enumeration
-         * endpoint, and it is one of the most common ways a passkey rollout
-         * makes an app *less* private than it was with passwords.
-         *
-         * A known user with no passkeys yet produces the identical response, so
-         * the two are indistinguishable by shape. The timing difference is not
-         * fully closed (a real lookup happens either way) and the README says
-         * so rather than implying a guarantee we have not measured.
+         * The email goes to the server whether or not anybody has it, so that
+         * an unknown address is answered, and later refused, like a known one.
+         * The same queries run for every address.
          */
         $userHandle = $email === null ? null : $this->handleForEmail($email);
 
         try {
-            $result = $this->passkeys->startAuthentication($userHandle);
+            $result = $this->passkeys->within(
+                new CeremonyContext(username: $email, session: $this->boundSession($request)),
+                fn (): array => $this->passkeys->startAuthentication($userHandle),
+            );
         } catch (PasskeyException $e) {
             return $this->failed($e);
         }
@@ -69,7 +67,10 @@ final class PasskeyLoginController
         ]);
 
         try {
-            $result = $this->passkeys->finishAuthentication($validated['state'], $validated['response']);
+            $result = $this->passkeys->within(
+                new CeremonyContext(session: $this->boundSession($request)),
+                fn (): array => $this->passkeys->finishAuthentication($validated['state'], $validated['response']),
+            );
         } catch (PasskeyException $e) {
             return $this->failed($e);
         }
