@@ -11,6 +11,16 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-31
+
+### Security
+
+- **Update if you use this package.** Passkey sign-in reads data from people who are not signed in yet, with the
+  library `spomky-labs/cbor-php`. Harmful data could keep its versions before 3.4.5 and 3.5.2 busy for seconds and use a
+  lot of memory ([GHSA-g5f9-xc77-6mhq](https://github.com/Spomky-Labs/cbor-php/security/advisories/GHSA-g5f9-xc77-6mhq)).
+  This package no longer installs next to those versions.
+  **Consumer action:** run `composer update particle-academy/fancy-passkeys --with-dependencies`.
+
 ## [0.5.0] - 2026-12-22
 
 ### Security
