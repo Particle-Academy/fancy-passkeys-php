@@ -222,6 +222,11 @@ final class PasskeyServer
 
         $stored = $this->toStoredCredential($record, $name);
 
+        // The ID checked for an existing owner must be the ID that was attested.
+        if ($stored->id !== $credentialId) {
+            throw PasskeyException::verificationFailed();
+        }
+
         // (4) The store enforces uniqueness again, this time with an index
         //     behind it. The check above races; the index does not.
         $this->credentials->save($stored);

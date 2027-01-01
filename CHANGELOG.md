@@ -14,12 +14,16 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ## 0.1.1 — 2027-01-01
 
 ### Security
+- Registrations with different response and verified credential IDs are refused
+  before saving. **Consumer action:** none beyond upgrading.
 - Cross-origin iframe ceremonies are now refused, matching main with the older
   relying-party settings. **Consumer action:** run enrollment and sign-in in a
   top-level page; this line has no embedding-origin allowlist.
 - Affected CBOR decoder versions could exhaust a sign-in process. They are now
   excluded without raising the PHP or Laravel floor. **Consumer action:** update
-  this package and resolve a decoder version outside the excluded ranges.
+  this package and resolve a decoder version outside the excluded ranges. For an
+  old lock that selects an excluded decoder, run
+  `composer update particle-academy/fancy-passkeys -W`.
 - Simultaneous requests could redeem the same cached challenge. Redemption now
   uses the cache's atomic operation and refuses unsupported stores.
   **Consumer action:** use a supported shared cache (file/database/redis/etc.) and
