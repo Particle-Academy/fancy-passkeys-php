@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace FancyPasskeys\Laravel\Http;
 
+use FancyPasskeys\CeremonyContext;
 use FancyPasskeys\Laravel\Events\PasskeyRegistered;
 use FancyPasskeys\Laravel\PasskeyManager;
 use FancyPasskeys\PasskeyException;
@@ -59,10 +60,13 @@ final class PasskeyRegistrationController
         ]);
 
         try {
-            $result = $this->passkeys->finishRegistration(
-                $validated['state'],
-                $validated['response'],
-                $validated['name'] ?? null,
+            $result = $this->passkeys->within(
+                new CeremonyContext(userHandle: $this->handleFor($user)),
+                fn (): array => $this->passkeys->finishRegistration(
+                    $validated['state'],
+                    $validated['response'],
+                    $validated['name'] ?? null,
+                ),
             );
         } catch (PasskeyException $e) {
             return $this->failed($e);

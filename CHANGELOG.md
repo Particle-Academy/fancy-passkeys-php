@@ -11,6 +11,32 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## 0.1.1 — 2027-01-01
+
+### Security
+- Cross-origin iframe ceremonies are now refused, matching main with the older
+  relying-party settings. **Consumer action:** run enrollment and sign-in in a
+  top-level page; this line has no embedding-origin allowlist.
+- Affected CBOR decoder versions could exhaust a sign-in process. They are now
+  excluded without raising the PHP or Laravel floor. **Consumer action:** update
+  this package and resolve a decoder version outside the excluded ranges.
+- Simultaneous requests could redeem the same cached challenge. Redemption now
+  uses the cache's atomic operation and refuses unsupported stores.
+  **Consumer action:** use a supported shared cache (file/database/redis/etc.) and
+  restart old workers before serving new ceremonies.
+- A registration could finish under a different signed-in account. HTTP handlers
+  now pass the current account; core calls bind it only when the app supplies it.
+  **Consumer action:** pass the current handle to `within(new CeremonyContext(userHandle: ...), ...)`. Calls without
+  it retain the old unbound behavior for compatibility.
+
+### Compatibility
+- The old registration policy permits non-discoverable credentials, so login
+  options continue listing that account's credential descriptors. The newer
+  main-line privacy behavior is intentionally not ported because it could lock
+  out existing keys. No session-binding column or method-signature break is added.
+
+
+
 ## 0.1.0 — 2026-08-01
 
 **First published release.** Passkey (WebAuthn) login for Laravel — a thin wrapper over `web-auth/webauthn-lib` with **no cryptography of our own**. Augments Fortify rather than replacing it.

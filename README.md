@@ -420,3 +420,24 @@ inverted and the anti-replay property is gone.
 ## License
 
 MIT.
+
+## Current account when finishing registration
+
+The Laravel registration controller passes the signed-in account automatically.
+Apps calling the framework-free core must supply it explicitly:
+
+```php
+$result = $server->within(
+    new \FancyPasskeys\CeremonyContext(userHandle: $signedInUserHandle),
+    fn () => $server->finishRegistration($state, $response, $name),
+);
+```
+
+The callback scope also works through `PasskeyManager::within()` when a host
+subclass overrides its ceremony methods. Omitting the context keeps the 0.1
+unbound core call: the wrapper cannot infer the app's authenticated identity.
+No session field or database migration is added. Cross-origin iframe ceremonies
+are refused on this line; use a top-level page. Challenge caches must support
+atomic redemption; the array cache remains per-process and unsuitable for
+production. Username-first options still list credentials so existing
+non-discoverable keys remain usable; typed-account privacy differs from main.

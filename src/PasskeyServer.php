@@ -67,6 +67,8 @@ final class PasskeyServer
     /** @var Closure(int): string */
     private readonly Closure $random;
 
+    private CeremonyContext $context;
+
     /**
      * @param  (Closure(): int)|null  $now  Epoch milliseconds.
      * @param  (Closure(int): string)|null  $randomBytes  CSPRNG. Never a timestamp,
@@ -80,6 +82,7 @@ final class PasskeyServer
         ?Closure $now = null,
         ?Closure $randomBytes = null,
     ) {
+        $this->context = new CeremonyContext;
         $this->clock = $now ?? static fn (): int => (int) (microtime(true) * 1000);
         $this->random = $randomBytes ?? static fn (int $length): string => random_bytes($length);
 
@@ -108,6 +111,21 @@ final class PasskeyServer
     // -----------------------------------------------------------------------
     // Registration
     // -----------------------------------------------------------------------
+
+    /**
+     * Apply the host's current account to calls made inside the callback.
+     * Existing calls without a context keep their previous behavior.
+     */
+    public function within(CeremonyContext $context, Closure $callback): mixed
+    {
+        $previous = $this->context;
+        $this->context = $context;
+        try {
+            return $callback();
+        } finally {
+            $this->context = $previous;
+        }
+    }
 
     /**
      * @return array{state: string, publicKey: array<string, mixed>}
@@ -153,8 +171,12 @@ final class PasskeyServer
         //     its signature is. Inverting this ordering (verify, then delete)
         //     makes a captured response replayable forever.
         $challenge = $this->pullChallenge($state, CeremonyType::Registration);
+        if ($this->context->userHandle !== null && ! hash_equals($this->context->userHandle, $challenge->userHandle ?? '')) {
+            throw PasskeyException::userHandleMismatch();
+        }
 
         $credential = $this->deserialize($response);
+        $this->refuseCrossOriginFrame($credential->response);
         $attestation = $credential->response;
 
         if (! $attestation instanceof AuthenticatorAttestationResponse) {
@@ -254,6 +276,7 @@ final class PasskeyServer
         $challenge = $this->pullChallenge($state, CeremonyType::Authentication);
 
         $credential = $this->deserialize($response);
+        $this->refuseCrossOriginFrame($credential->response);
         $assertion = $credential->response;
 
         if (! $assertion instanceof AuthenticatorAssertionResponse) {
@@ -379,6 +402,15 @@ final class PasskeyServer
         }
 
         return $record;
+    }
+
+    /** Old relying-party settings do not include an allowed embedding-origin list. */
+    private function refuseCrossOriginFrame(\Webauthn\AuthenticatorResponse $response): void
+    {
+        $data = get_object_vars($response->clientDataJSON);
+        if (($data['crossOrigin'] ?? false) || ($data['topOrigin'] ?? null) !== null) {
+            throw PasskeyException::originNotAllowed();
+        }
     }
 
     /** @param array<string, mixed>|string $response */

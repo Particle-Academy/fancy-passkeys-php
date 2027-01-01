@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace FancyPasskeys\Laravel;
 
+use Closure;
+use FancyPasskeys\CeremonyContext;
 use FancyPasskeys\PasskeyServer;
 use FancyPasskeys\PasskeyUser;
 use FancyPasskeys\StoredCredential;
@@ -19,6 +21,12 @@ readonly class PasskeyManager
 {
     public function __construct(private PasskeyServer $server)
     {
+    }
+
+    /** Keep account context even when a host subclass overrides a ceremony method. */
+    public function within(CeremonyContext $context, Closure $callback): mixed
+    {
+        return $this->server->within($context, $callback);
     }
 
     public function server(): PasskeyServer
