@@ -3,20 +3,23 @@
 declare(strict_types=1);
 
 use Composer\Semver\Semver;
+use FancyPasskeys\CeremonyContext;
 use FancyPasskeys\CeremonyType;
 use FancyPasskeys\ChallengeRecord;
 use FancyPasskeys\Laravel\CacheChallengeStore;
 use FancyPasskeys\PasskeyErrorCode;
+use FancyPasskeys\PasskeyServer;
+use FancyPasskeys\PasskeyUser;
 use FancyPasskeys\Support\Base64Url;
 use FancyPasskeys\Tests\Support\Ceremony;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Repository;
 
-function maintenanceAccountContext(\FancyPasskeys\PasskeyServer $server, ?string $handle, Closure $callback): mixed
+function maintenanceAccountContext(PasskeyServer $server, ?string $handle, Closure $callback): mixed
 {
     // Exercise the same old call on the released package, which has no context wrapper.
     return method_exists($server, 'within')
-        ? $server->within(new \FancyPasskeys\CeremonyContext(userHandle: $handle), $callback)
+        ? $server->within(new CeremonyContext(userHandle: $handle), $callback)
         : $callback();
 }
 
@@ -77,14 +80,14 @@ it('refuses a cross-origin authentication frame before it can change a credentia
 
 it('refuses a cross-origin registration frame before storing it', function (): void {
     $server = makePasskeyServer();
-    $options = $server->startRegistration(new \FancyPasskeys\PasskeyUser(ALICE_HANDLE, 'example', 'Example'));
+    $options = $server->startRegistration(new PasskeyUser(ALICE_HANDLE, 'example', 'Example'));
     $response = Ceremony::registrationResponse($options['publicKey']['challenge'], 'example-id', overrides: ['crossOrigin' => true]);
     expect(errorCodeOf(fn () => $server->finishRegistration($options['state'], $response)))->toBe(PasskeyErrorCode::OriginNotAllowed);
 });
 
 it('refuses a registration finished in a different signed-in account', function (): void {
     $server = makePasskeyServer();
-    $options = $server->startRegistration(new \FancyPasskeys\PasskeyUser(ALICE_HANDLE, 'example', 'Example'));
+    $options = $server->startRegistration(new PasskeyUser(ALICE_HANDLE, 'example', 'Example'));
     $response = Ceremony::registrationResponse($options['publicKey']['challenge'], 'example-id');
     expect(errorCodeOf(fn () => maintenanceAccountContext($server, BOB_HANDLE, fn () => $server->finishRegistration($options['state'], $response))))
         ->toBe(PasskeyErrorCode::UserHandleMismatch);
@@ -92,7 +95,7 @@ it('refuses a registration finished in a different signed-in account', function 
 
 it('keeps the legacy core call when no current account is supplied', function (): void {
     $server = makePasskeyServer();
-    $options = $server->startRegistration(new \FancyPasskeys\PasskeyUser(ALICE_HANDLE, 'example', 'Example'));
+    $options = $server->startRegistration(new PasskeyUser(ALICE_HANDLE, 'example', 'Example'));
     $response = Ceremony::registrationResponse($options['publicKey']['challenge'], 'example-id');
     expect(errorCodeOf(fn () => $server->finishRegistration($options['state'], $response)))
         ->toBe(PasskeyErrorCode::VerificationFailed);
@@ -100,7 +103,7 @@ it('keeps the legacy core call when no current account is supplied', function ()
 
 it('restores the previous account context after a refused call', function (): void {
     $server = makePasskeyServer();
-    $start = fn () => $server->startRegistration(new \FancyPasskeys\PasskeyUser(ALICE_HANDLE, 'example', 'Example'));
+    $start = fn () => $server->startRegistration(new PasskeyUser(ALICE_HANDLE, 'example', 'Example'));
     $first = $start();
     $response = Ceremony::registrationResponse($first['publicKey']['challenge'], 'example-id');
     expect(errorCodeOf(fn () => maintenanceAccountContext($server, BOB_HANDLE, fn () => $server->finishRegistration($first['state'], $response))))
@@ -113,7 +116,7 @@ it('restores the previous account context after a refused call', function (): vo
 it('preserves the legacy registration discovery setting and listed core flow', function (): void {
     $credential = makeStoredCredential('Y3JlZC1hbGljZQ', ALICE_HANDLE);
     $server = makePasskeyServer([$credential]);
-    $options = $server->startRegistration(new \FancyPasskeys\PasskeyUser(ALICE_HANDLE, 'example', 'Example'));
+    $options = $server->startRegistration(new PasskeyUser(ALICE_HANDLE, 'example', 'Example'));
     expect($options['publicKey']['authenticatorSelection']['residentKey'])->toBe('preferred')
         ->and($server->startAuthentication(ALICE_HANDLE)['publicKey']['allowCredentials'])->toHaveCount(1);
 });

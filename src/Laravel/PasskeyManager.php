@@ -19,9 +19,7 @@ use FancyPasskeys\StoredCredential;
  */
 readonly class PasskeyManager
 {
-    public function __construct(private PasskeyServer $server)
-    {
-    }
+    public function __construct(private PasskeyServer $server) {}
 
     /** Keep account context even when a host subclass overrides a ceremony method. */
     public function within(CeremonyContext $context, Closure $callback): mixed

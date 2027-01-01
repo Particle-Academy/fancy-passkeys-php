@@ -29,14 +29,14 @@ function challengeRecord(): ChallengeRecord
 
 function withTemporaryDirectory(Closure $callback): void
 {
-    $path = str_replace('\\', '/', sys_get_temp_dir()) . '/fancy-passkeys-' . bin2hex(random_bytes(6));
-    mkdir($path . '/files', 0777, true);
+    $path = str_replace('\\', '/', sys_get_temp_dir()).'/fancy-passkeys-'.bin2hex(random_bytes(6));
+    mkdir($path.'/files', 0777, true);
 
     try {
         $callback($path);
     } finally {
         gc_collect_cycles();
-        (new Filesystem())->deleteDirectory($path);
+        (new Filesystem)->deleteDirectory($path);
     }
 }
 
@@ -45,7 +45,7 @@ it('redeems each challenge exactly once across processes', function (string $dri
         $store = new CacheChallengeStore(SharedCache::open($driver, $path));
 
         for ($index = 0; $index < CHALLENGES; $index++) {
-            $store->put('challenge-' . $index, challengeRecord());
+            $store->put('challenge-'.$index, challengeRecord());
         }
 
         $start = (int) (microtime(true) * 1000) + 900;
@@ -53,8 +53,8 @@ it('redeems each challenge exactly once across processes', function (string $dri
 
         for ($worker = 0; $worker < WORKERS; $worker++) {
             $process = proc_open(
-                [PHP_BINARY, '-d', 'display_errors=stderr', __DIR__ . '/Support/redeem-worker.php', $driver, $path, (string) CHALLENGES, (string) $start],
-                [1 => ['pipe', 'w'], 2 => ['file', $path . '/errors-' . $worker, 'w']],
+                [PHP_BINARY, '-d', 'display_errors=stderr', __DIR__.'/Support/redeem-worker.php', $driver, $path, (string) CHALLENGES, (string) $start],
+                [1 => ['pipe', 'w'], 2 => ['file', $path.'/errors-'.$worker, 'w']],
                 $pipes,
             );
             $workers[] = [$process, $pipes[1]];
@@ -65,7 +65,7 @@ it('redeems each challenge exactly once across processes', function (string $dri
         foreach ($workers as $worker => [$process, $pipe]) {
             $output = stream_get_contents($pipe);
             fclose($pipe);
-            expect(proc_close($process))->toBe(0, $output . file_get_contents($path . '/errors-' . $worker));
+            expect(proc_close($process))->toBe(0, $output.file_get_contents($path.'/errors-'.$worker));
             $redeemed = [...$redeemed, ...json_decode($output, true, flags: JSON_THROW_ON_ERROR)];
         }
 
@@ -75,8 +75,8 @@ it('redeems each challenge exactly once across processes', function (string $dri
         // Nothing is left behind, neither the challenge nor the claim on it.
         unset($store);
         $left = $driver === 'file'
-            ? count((new Filesystem())->allFiles($path . '/files'))
-            : (int) (new PDO('sqlite:' . $path . '/cache.sqlite'))->query('SELECT COUNT(*) FROM cache')->fetchColumn();
+            ? count((new Filesystem)->allFiles($path.'/files'))
+            : (int) (new PDO('sqlite:'.$path.'/cache.sqlite'))->query('SELECT COUNT(*) FROM cache')->fetchColumn();
         expect($left)->toBe(0);
     });
 })->with(['file', 'database']);
@@ -92,7 +92,7 @@ it('returns what was stored, once', function (Closure $cache) {
         expect($store->pull('never-issued'))->toBeNull();
     });
 })->with([
-    'array' => [static fn (): Repository => new Repository(new ArrayStore())],
+    'array' => [static fn (): Repository => new Repository(new ArrayStore)],
     'file' => [static fn (string $path): Repository => SharedCache::open('file', $path)],
     'database' => [static fn (string $path): Repository => SharedCache::open('database', $path)],
 ]);
@@ -101,7 +101,8 @@ it('lets one of two requests have the challenge, wherever they overlap', functio
     withTemporaryDirectory(function (string $path) use ($driver, $afterRead): void {
         // The other request runs right after this one has read the record for the
         // first time (before its claim) or for the second (while it holds it).
-        $cache = new class (SharedCache::open($driver, $path)->getStore()) extends Repository {
+        $cache = new class(SharedCache::open($driver, $path)->getStore()) extends Repository
+        {
             public ?CacheChallengeStore $other = null;
 
             public int $afterRead = 0;
@@ -134,7 +135,8 @@ it('lets one of two requests have the challenge, wherever they overlap', functio
 
 it('gives nothing when the claim file cannot be opened, as on Windows while its holder deletes it', function () {
     withTemporaryDirectory(function (string $path): void {
-        $store = new class (new Filesystem(), $path . '/files') extends FileStore {
+        $store = new class(new Filesystem, $path.'/files') extends FileStore
+        {
             public function add($key, $value, $seconds): never
             {
                 throw new ErrorException('fopen(): Failed to open stream: Permission denied');
@@ -148,10 +150,12 @@ it('gives nothing when the claim file cannot be opened, as on Windows while its 
 });
 
 it('does not hide a lock store that is broken', function () {
-    $store = new class () extends ArrayStore {
+    $store = new class extends ArrayStore
+    {
         public function lock($name, $seconds = 0, $owner = null): ArrayLock
         {
-            return new class ($this, $name, $seconds, $owner) extends ArrayLock {
+            return new class($this, $name, $seconds, $owner) extends ArrayLock
+            {
                 public function acquire(): never
                 {
                     throw new RuntimeException('connection refused');

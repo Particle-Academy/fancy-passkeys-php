@@ -22,9 +22,7 @@ final class PasskeyRegistrationController
 {
     use RespondsWithPasskeyErrors;
 
-    public function __construct(private readonly PasskeyManager $passkeys)
-    {
-    }
+    public function __construct(private readonly PasskeyManager $passkeys) {}
 
     public function options(Request $request): JsonResponse
     {

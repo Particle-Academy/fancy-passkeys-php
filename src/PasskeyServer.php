@@ -22,6 +22,7 @@ use Webauthn\AuthenticatorAssertionResponse;
 use Webauthn\AuthenticatorAssertionResponseValidator;
 use Webauthn\AuthenticatorAttestationResponse;
 use Webauthn\AuthenticatorAttestationResponseValidator;
+use Webauthn\AuthenticatorResponse;
 use Webauthn\AuthenticatorSelectionCriteria;
 use Webauthn\CeremonyStep\CeremonyStepManagerFactory;
 use Webauthn\CredentialRecord;
@@ -91,7 +92,7 @@ final class PasskeyServer
 
         $this->serializer = (new WebauthnSerializerFactory($attestationSupport))->create();
 
-        $factory = new CeremonyStepManagerFactory();
+        $factory = new CeremonyStepManagerFactory;
         $factory->setAttestationStatementSupportManager($attestationSupport);
         // Exact-match allow-list. `allowSubdomains` stays false unless the app
         // knowingly turns it on: "ends with example.com" also ends with
@@ -405,7 +406,7 @@ final class PasskeyServer
     }
 
     /** Old relying-party settings do not include an allowed embedding-origin list. */
-    private function refuseCrossOriginFrame(\Webauthn\AuthenticatorResponse $response): void
+    private function refuseCrossOriginFrame(AuthenticatorResponse $response): void
     {
         $data = get_object_vars($response->clientDataJSON);
         if (($data['crossOrigin'] ?? false) || ($data['topOrigin'] ?? null) !== null) {
@@ -574,6 +575,6 @@ final class PasskeyServer
     {
         $ms = ($this->clock)();
 
-        return gmdate('Y-m-d\TH:i:s', intdiv($ms, 1000)) . sprintf('.%03dZ', $ms % 1000);
+        return gmdate('Y-m-d\TH:i:s', intdiv($ms, 1000)).sprintf('.%03dZ', $ms % 1000);
     }
 }

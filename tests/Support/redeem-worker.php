@@ -1,6 +1,8 @@
 <?php
 
 declare(strict_types=1);
+use FancyPasskeys\Laravel\CacheChallengeStore;
+use FancyPasskeys\Tests\Support\SharedCache;
 
 /*
  * One of several processes that redeem the same challenges at the same moment.
@@ -10,7 +12,7 @@ declare(strict_types=1);
  * so every process tries each one together. Prints the ones this process got.
  */
 
-require __DIR__ . '/../../vendor/autoload.php';
+require __DIR__.'/../../vendor/autoload.php';
 
 // As in a Laravel app, where a warning is an exception.
 set_error_handler(static fn (int $level, string $message, string $file, int $line) => error_reporting() & $level
@@ -19,14 +21,14 @@ set_error_handler(static fn (int $level, string $message, string $file, int $lin
 
 [, $driver, $path, $count, $start] = $argv;
 
-$store = new FancyPasskeys\Laravel\CacheChallengeStore(FancyPasskeys\Tests\Support\SharedCache::open($driver, $path));
+$store = new CacheChallengeStore(SharedCache::open($driver, $path));
 $redeemed = [];
 
 for ($index = 0; $index < (int) $count; $index++) {
     while (microtime(true) * 1000 < (int) $start + 4 * $index) {
         // Busy on purpose: sleeping would let the processes drift apart.
     }
-    if ($store->pull('challenge-' . $index) !== null) {
+    if ($store->pull('challenge-'.$index) !== null) {
         $redeemed[] = $index;
     }
 }

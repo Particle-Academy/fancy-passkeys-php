@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace FancyPasskeys\Laravel;
 
+use Closure;
 use FancyPasskeys\CeremonyType;
 use FancyPasskeys\ChallengeRecord;
 use FancyPasskeys\Contracts\ChallengeStore;
-use Closure;
 use Illuminate\Cache\ApcStore;
 use Illuminate\Cache\DatabaseStore;
 use Illuminate\Cache\FileStore;
@@ -42,7 +42,7 @@ final readonly class CacheChallengeStore implements ChallengeStore
         if (! $store instanceof LockProvider && ! $store instanceof DatabaseStore && ! $store instanceof ApcStore) {
             throw new InvalidArgumentException(sprintf(
                 'Passkey challenges need a cache store that can redeem each one exactly once, and %s has no atomic '
-                . 'operation. Set PASSKEYS_CACHE_STORE to a redis, database, memcached, dynamodb or file store.',
+                .'operation. Set PASSKEYS_CACHE_STORE to a redis, database, memcached, dynamodb or file store.',
                 $store::class,
             ));
         }
@@ -56,7 +56,7 @@ final readonly class CacheChallengeStore implements ChallengeStore
             return;
         }
 
-        $this->cache->put($this->prefix . $handle, [
+        $this->cache->put($this->prefix.$handle, [
             'challenge' => $record->challenge,
             'type' => $record->type->value,
             'userHandle' => $record->userHandle,
@@ -66,7 +66,7 @@ final readonly class CacheChallengeStore implements ChallengeStore
 
     public function pull(string $handle): ?ChallengeRecord
     {
-        $key = $this->prefix . $handle;
+        $key = $this->prefix.$handle;
         $payload = $this->cache->get($key);
 
         if (! is_array($payload)) {
@@ -76,7 +76,7 @@ final readonly class CacheChallengeStore implements ChallengeStore
         // The claim outlives the challenge, so a request that stalls right here
         // cannot let a second one in.
         $lifetime = (int) ceil(max(0, (int) ($payload['expiresAt'] ?? 0) - $this->nowMs()) / 1000) + 60;
-        $release = $this->claim($key . ':claim', $lifetime);
+        $release = $this->claim($key.':claim', $lifetime);
 
         if ($release === null) {
             return null;
@@ -129,7 +129,7 @@ final readonly class CacheChallengeStore implements ChallengeStore
         }
 
         if ($store instanceof ApcStore) {
-            return apcu_add($store->getPrefix() . $key, 1, $seconds) ? fn (): bool => $this->cache->forget($key) : null;
+            return apcu_add($store->getPrefix().$key, 1, $seconds) ? fn (): bool => $this->cache->forget($key) : null;
         }
 
         /** @var LockProvider $store */

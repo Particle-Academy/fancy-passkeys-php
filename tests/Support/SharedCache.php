@@ -17,10 +17,10 @@ final class SharedCache
     public static function open(string $driver, string $path): Repository
     {
         if ($driver === 'file') {
-            return new Repository(new FileStore(new Filesystem(), $path . '/files'));
+            return new Repository(new FileStore(new Filesystem, $path.'/files'));
         }
 
-        $pdo = new PDO('sqlite:' . $path . '/cache.sqlite', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $pdo = new PDO('sqlite:'.$path.'/cache.sqlite', options: [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $pdo->exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 20000;');
         // The cache table alone: an app may not have Laravel's cache_locks table.
         $pdo->exec('CREATE TABLE IF NOT EXISTS cache (key VARCHAR(255) PRIMARY KEY, value TEXT, expiration INTEGER)');
